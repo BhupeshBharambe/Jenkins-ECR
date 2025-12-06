@@ -1,0 +1,72 @@
+pipeline {
+    agent any
+
+    environment {
+        AWS_ACCESS_KEY_ID     = credentials('aws_access_key')
+        AWS_SECRET_ACCESS_KEY = credentials('aws_secret_key')
+
+        AWS_ACCOUNT_ID = "123456789012"
+        ECR_REPO       = "myapp"
+
+        IMAGE_TAG = "${BUILD_NUMBER}"
+
+        # FULL ECR BASE URL with region inside (NO SEPARATE REGION VARIABLE)
+        ECR_URL = "123456789012.dkr.ecr.us-east-1.amazonaws.com"
+    }
+
+    stages {
+
+        stage('Checkout') {
+            steps {
+                git 'https://github.com/yourname/yourrepo.git'
+            }
+        }
+
+        stage('Login to ECR') {
+            steps {
+                sh '''
+                aws ecr get-login-password --region us-east-1 | \
+                docker login --username AWS --password-stdin \
+                $ECR_URL
+                '''
+            }
+        }
+
+        stage('Build Image') {
+            steps {
+                sh '''
+                docker build -t $ECR_REPO .
+                '''
+            }
+        }
+
+        stage('Tag & Push Image') {
+            steps {
+                sh '''
+                IMAGE="$ECR_URL/$ECR_REPO:$IMAGE_TAG"
+
+                docker tag $ECR_REPO:latest $IMAGE
+                docker push $IMAGE
+                '''
+            }
+        }
+
+        stage('Deploy to EKS') {
+            steps {
+                sh '''
+                IMAGE="$ECR_URL/$ECR_REPO:$IMAGE_TAG"
+
+                sed -i "s|IMAGE_PLACEHOLDER|$IMAGE|g" deployment.yaml
+
+                kubectl apply -f deployment.yaml
+                '''
+            }
+        }
+    }
+
+    post {
+        success {
+            echo "Deployment Done ✔"
+        }
+    }
+}    
